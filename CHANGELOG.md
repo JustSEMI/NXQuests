@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (build 6) - 2026-12-24
+- Made `/nxquests` the primary command (`["nxquests", "quest", "quests", "q"]`) to follow standard `/pluginname help` command patterns (Pumpkin Market Guideline 4.2.1), keeping all short aliases.
+- Updated `/nxquests help` and startup log to display `/nxquests` commands and list aliases.
+- Kept package version at `0.1.1` and tracked this update as `build 6`.
+
 ## 0.1.1 (build 5) - 2026-12-23
 - Fixed back-to-back food eating skipping `EatFood` quest credit on every second item when the next `PlayerItemConsumeEvent` arrived before the previous poll cleared.
 - Added follow-up tracking (`apply_consume_event` + `AwardAndRearm`) and tightened polling (`1` tick first check, `2` tick interval, `24` polls / `47` ticks) to match `NXSkills` build 9.

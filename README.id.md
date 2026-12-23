@@ -4,20 +4,20 @@
 
 Plugin papan misi survival harian dan mingguan untuk Pumpkin `0.3.0+`, dibuat oleh **JustSEMI**. Wajib menggunakan **`NXCore`**; opsional terhubung ke **`NXSkills`** untuk hadiah XP dan poin skill.
 
-- Versi: `v0.1.1` (build `5`) | Lisensi: MIT | Target: `wasm32-wasip3`
+- Versi: `v0.1.1` (build `6`) | Lisensi: MIT | Target: `wasm32-wasip3`
 - Izin: `nxquests:use` (default allow), `nxquests:admin` (OP level 2)
 - Fitur: 5 misi harian (reset 00:00 UTC dari 12 template), 5 misi mingguan (reset Senin 00:00 UTC dari 10 template), GUI Chest `9x6` dengan tombol Claim All, serta proteksi anti-exploit untuk blok buatan pemain, umur tanaman, dan konsumsi makanan.
 
 ## Perintah
 
-Alias: `/quest`, `/nxquests`, `/quests`, `/q`
+Alias: `/nxquests`, `/quest`, `/quests`, `/q`
 
-- `/quest` (`/quest daily` | `/quest weekly`): membuka papan misi
-- `/quest claim`: mengklaim semua hadiah misi yang sudah selesai
-- `/quest info`: melihat progres dan hitung mundur reset
-- `/quest version` (`/quest ver`) / `/quest help`: menampilkan versi atau bantuan
-- `/quest admin reload`: memuat ulang `config.toml` (OP atau konsol)
-- `/quest admin reroll <player>`: mengacak ulang misi pemain (OP atau konsol)
+- `/nxquests` (`/nxquests daily` | `/nxquests weekly`): membuka papan misi
+- `/nxquests claim`: mengklaim semua hadiah misi yang sudah selesai
+- `/nxquests info`: melihat progres dan hitung mundur reset
+- `/nxquests version` (`/nxquests ver`) / `/nxquests help`: menampilkan versi atau bantuan
+- `/nxquests admin reload`: memuat ulang `config.toml` (OP atau konsol)
+- `/nxquests admin reroll <player>`: mengacak ulang misi pemain (OP atau konsol)
 
 ## Config
 

@@ -55,7 +55,7 @@ type BlockKey = (String, i32, i32, i32);
 
 const PLUGIN_AUTHOR: &str = "JustSEMI";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const PLUGIN_BUILD: u32 = 5;
+pub const PLUGIN_BUILD: u32 = 6;
 const PERM_USE: &str = "nxquests:use";
 const PERM_ADMIN: &str = "nxquests:admin";
 const MAX_TRACKED_HITS: usize = 512;
@@ -477,20 +477,24 @@ impl CommandHandler for QuestHelpCmd {
         );
         let lines = match lang {
             Lang::En => [
-                "/quest : open Daily quests board",
-                "/quest daily : open Daily quests",
-                "/quest weekly : open Weekly quests",
-                "/quest claim : claim all finished quests",
-                "/quest info : check progress and reset timers",
-                "/quest version : show version and author",
+                "/nxquests : open Daily quests board",
+                "/nxquests help : show command help",
+                "/nxquests daily : open Daily quests",
+                "/nxquests weekly : open Weekly quests",
+                "/nxquests claim : claim all finished quests",
+                "/nxquests info : check progress and reset timers",
+                "/nxquests version : show version and author",
+                "Aliases: /quest, /quests, /q",
             ],
             Lang::Id => [
-                "/quest : buka papan Misi Harian",
-                "/quest daily : buka Misi Harian",
-                "/quest weekly : buka Misi Mingguan",
-                "/quest claim : klaim semua misi yang selesai",
-                "/quest info : cek progres dan waktu reset",
-                "/quest version : info versi dan pembuat",
+                "/nxquests : buka papan Misi Harian",
+                "/nxquests help : tampilkan bantuan perintah",
+                "/nxquests daily : buka Misi Harian",
+                "/nxquests weekly : buka Misi Mingguan",
+                "/nxquests claim : klaim semua misi yang selesai",
+                "/nxquests info : cek progres dan waktu reset",
+                "/nxquests version : info versi dan pembuat",
+                "Alias: /quest, /quests, /q",
             ],
         };
         for line in lines {
@@ -498,7 +502,7 @@ impl CommandHandler for QuestHelpCmd {
         }
         if sender.is_console() || sender.has_permission(PERM_ADMIN.to_string()).await {
             sender.send_message(rgb_text(
-                "/quest admin reload | /quest admin reroll <player>",
+                "/nxquests admin reload | /nxquests admin reroll <player>",
                 COLOR_MUTED,
             ));
         }
@@ -1084,8 +1088,8 @@ impl Plugin for NxQuestsPlugin {
         })?;
 
         let names = vec![
-            "quest".to_string(),
             "nxquests".to_string(),
+            "quest".to_string(),
             "quests".to_string(),
             "q".to_string(),
         ];
@@ -1128,7 +1132,7 @@ impl Plugin for NxQuestsPlugin {
         context.register_event_handler::<EntityDamageByEntityEvent, _>(DamageHandler, EventPriority::Normal, true);
         context.register_event_handler::<EntityDeathEvent, _>(DeathHandler, EventPriority::Normal, false);
 
-        info!("NXQuests v{PLUGIN_VERSION} (build {PLUGIN_BUILD}) by {PLUGIN_AUTHOR} loaded (requires NXCore; Daily & Weekly quests). Run /quest in-game.");
+        info!("NXQuests v{PLUGIN_VERSION} (build {PLUGIN_BUILD}) by {PLUGIN_AUTHOR} loaded (requires NXCore; Daily & Weekly quests). Run /nxquests help in-game.");
         Ok(())
     }
 }
