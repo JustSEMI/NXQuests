@@ -125,6 +125,7 @@ async fn quest_item(
     progress: u32,
     claimed: bool,
     cfg: &PluginConfig,
+    nxskills_active: bool,
 ) -> ItemStack {
     let lang = cfg.lang;
     let accent = match q.period {
@@ -180,7 +181,7 @@ async fn quest_item(
         ));
     }
 
-    if cfg.skillstree_integration {
+    if nxskills_active {
         let xp = scaled_skill_xp(q, cfg);
         let pts = scaled_skill_points(q, cfg);
         if xp > 0 {
@@ -224,6 +225,7 @@ pub async fn build_quest_slots(
     cfg: &PluginConfig,
     period: Period,
     now_secs: u64,
+    nxskills_active: bool,
 ) -> Vec<Option<ItemStack>> {
     let lang = cfg.lang;
     let mut slots: Vec<Option<ItemStack>> = (0..54).map(|_| None).collect();
@@ -378,7 +380,7 @@ pub async fn build_quest_slots(
     };
     for i in 0..QUESTS_PER_PERIOD {
         slots[QUEST_SLOTS[i] as usize] =
-            Some(quest_item(templates[i], progs[i], claimed_arr[i], cfg).await);
+            Some(quest_item(templates[i], progs[i], claimed_arr[i], cfg, nxskills_active).await);
     }
 
     slots[SLOT_LINK_STATUS as usize] = Some(
@@ -386,13 +388,25 @@ pub async fn build_quest_slots(
             "nether_star",
             1,
             TextComponent::text(tr(lang, "NXSkills Link", "Koneksi NXSkills"))
-                .color_rgb(if cfg.skillstree_integration { ACCENT_DONE } else { TEXT_LOCKED })
-                .bold(cfg.skillstree_integration)
+                .color_rgb(if nxskills_active {
+                    ACCENT_DONE
+                } else if cfg.skillstree_integration {
+                    ACCENT_READY
+                } else {
+                    TEXT_LOCKED
+                })
+                .bold(nxskills_active)
                 .italic(false),
             vec![
                 plain(
-                    if cfg.skillstree_integration {
+                    if nxskills_active {
                         tr(lang, "Enabled: quests grant XP & Skill Points.", "Aktif: misi memberi XP & Poin Skill.")
+                    } else if cfg.skillstree_integration {
+                        tr(
+                            lang,
+                            "Enabled in config, but NXSkills is not loaded.",
+                            "Aktif di config, tetapi NXSkills belum dimuat.",
+                        )
                     } else {
                         tr(lang, "Disabled in config.toml.", "Dimatikan di config.toml.")
                     },
@@ -407,7 +421,7 @@ pub async fn build_quest_slots(
                     ACCENT_READY,
                 ),
             ],
-            cfg.skillstree_integration && state.total_sk_xp > 0,
+            nxskills_active && state.total_sk_xp > 0,
         )
         .await,
     );
@@ -457,6 +471,7 @@ pub async fn create_quest_gui(
     cfg: &PluginConfig,
     period: Period,
     now_secs: u64,
+    nxskills_active: bool,
 ) -> (Gui, Inventory) {
     let title = TextComponent::text(tr(cfg.lang, "NXQuests", "NXQuests"))
         .color_rgb(TITLE_CHARCOAL)
@@ -466,7 +481,7 @@ pub async fn create_quest_gui(
     gui.set_allow_put_items(false).await;
 
     let inv = gui.get_inventory().await;
-    let slots = build_quest_slots(state, cfg, period, now_secs).await;
+    let slots = build_quest_slots(state, cfg, period, now_secs, nxskills_active).await;
     inv.set_all_items(slots).await;
     (gui, inv)
 }

@@ -242,13 +242,13 @@ impl PluginConfig {
              disable_in_creative = {}\n\
              \n\
              [rewards]\n\
-             # Percentage multipliers for SkillsTree XP rewards (10-1000). 100 = 1.0x.\n\
+             # Percentage multipliers for NXSkills XP rewards (10-1000). 100 = 1.0x.\n\
              daily_xp_multiplier_percent = {}\n\
              weekly_xp_multiplier_percent = {}\n\
              # Percentage scaling for quest targets (25-500). 50 = half as hard, 200 = twice as hard.\n\
              daily_target_percent = {}\n\
              weekly_target_percent = {}\n\
-             # Extra SkillsTree skill points added to every quest (0-10)\n\
+             # Extra NXSkills skill points added to every quest (0-10)\n\
              daily_bonus_points = {}\n\
              weekly_bonus_points = {}\n\
              # Vanilla item reward multiplier (0 disables item rewards, max 4, capped at 64 items)\n\

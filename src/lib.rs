@@ -10,8 +10,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pumpkin_plugin_api::{
-    Context, EventHandler, EventPriority, EventRef, Inventory, ItemStack, ItemStackExt, Plugin,
-    PluginMetadata, Result, Screen, Server, TextComponent,
+    Context, EntityType, EventHandler, EventPriority, EventRef, Inventory, ItemStack, ItemStackExt,
+    Plugin, PluginMetadata, Result, Screen, Server, TextComponent,
     command::{
         Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
         StringType,
@@ -55,11 +55,14 @@ type BlockKey = (String, i32, i32, i32);
 
 const PLUGIN_AUTHOR: &str = "JustSEMI";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const PLUGIN_BUILD: u32 = 6;
+pub const PLUGIN_BUILD: u32 = 7;
 const PERM_USE: &str = "nxquests:use";
 const PERM_ADMIN: &str = "nxquests:admin";
 const MAX_TRACKED_HITS: usize = 512;
+const HIT_TTL_SECS: u64 = 30;
 const MAX_PLACED_BLOCKS: usize = 4096;
+const MAX_NXSKILLS_XP_CMD: u64 = 50_000;
+const MAX_NXSKILLS_PTS_CMD: u32 = 50;
 
 const COLOR_CREAM: RgbColor = RgbColor { r: 0xD9, g: 0xD2, b: 0xC5 };
 const COLOR_ACCENT: RgbColor = RgbColor { r: 0xF2, g: 0xC9, b: 0x4C };
@@ -116,8 +119,71 @@ static OPEN_MENUS: LazyLock<Mutex<HashMap<UuidKey, OpenMenuState>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static PLACED_BLOCKS: LazyLock<Mutex<PlacedBlockCache>> =
     LazyLock::new(|| Mutex::new(PlacedBlockCache::new()));
-static RECENT_HITS: LazyLock<Mutex<HashMap<i32, Uuid>>> =
+static RECENT_HITS: LazyLock<Mutex<HashMap<i32, (Uuid, u64)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn is_nxskills_loaded(server_ref: &Server) -> bool {
+    server_ref
+        .get_all_permissions()
+        .into_iter()
+        .any(|p| p.node == "nxskills:use")
+}
+
+fn find_online_player_by_name(server_ref: &Server, target_name: &str) -> Option<Player> {
+    server_ref
+        .get_all_players()
+        .into_iter()
+        .find(|p| p.get_name().eq_ignore_ascii_case(target_name))
+}
+
+fn is_hostile_mob(entity_type: EntityType) -> bool {
+    matches!(
+        entity_type,
+        EntityType::Blaze
+            | EntityType::Bogged
+            | EntityType::Breeze
+            | EntityType::CaveSpider
+            | EntityType::Creaking
+            | EntityType::Creeper
+            | EntityType::Drowned
+            | EntityType::ElderGuardian
+            | EntityType::EnderDragon
+            | EntityType::Enderman
+            | EntityType::Endermite
+            | EntityType::Evoker
+            | EntityType::Frostbite
+            | EntityType::Ghast
+            | EntityType::Giant
+            | EntityType::Guardian
+            | EntityType::Hoglin
+            | EntityType::Husk
+            | EntityType::Illusioner
+            | EntityType::MagmaCube
+            | EntityType::Parched
+            | EntityType::Phantom
+            | EntityType::Piglin
+            | EntityType::PiglinBrute
+            | EntityType::Pillager
+            | EntityType::Ravager
+            | EntityType::Shulker
+            | EntityType::Silverfish
+            | EntityType::Skeleton
+            | EntityType::Slime
+            | EntityType::Spider
+            | EntityType::Stray
+            | EntityType::SulfurCube
+            | EntityType::Vex
+            | EntityType::Vindicator
+            | EntityType::Warden
+            | EntityType::Witch
+            | EntityType::Wither
+            | EntityType::WitherSkeleton
+            | EntityType::Zoglin
+            | EntityType::Zombie
+            | EntityType::ZombieVillager
+            | EntityType::ZombifiedPiglin
+    )
+}
 
 fn uuid_key(id: Uuid) -> UuidKey {
     (id.high, id.low)
@@ -153,9 +219,15 @@ fn play_sound_preset(player: &Player, preset: SoundPreset, volume: f32, pitch: f
     player.play_sound(sound, SoundCategory::Players, volume, pitch);
 }
 
-async fn open_menu(player: &Player, state: &PlayerQuestState, cfg: &PluginConfig, period: Period) {
+async fn open_menu(
+    player: &Player,
+    state: &PlayerQuestState,
+    cfg: &PluginConfig,
+    period: Period,
+    nxskills_active: bool,
+) {
     let key = uuid_key(player.get_id());
-    let (gui, inv) = create_quest_gui(state, cfg, period, now_unix_secs()).await;
+    let (gui, inv) = create_quest_gui(state, cfg, period, now_unix_secs(), nxskills_active).await;
     if let Ok(mut menus) = OPEN_MENUS.lock() {
         menus.insert(
             key,
@@ -173,6 +245,7 @@ async fn refresh_menu(
     state: &PlayerQuestState,
     cfg: &PluginConfig,
     period: Period,
+    nxskills_active: bool,
 ) {
     let key = uuid_key(player.get_id());
     let inv = {
@@ -181,13 +254,13 @@ async fn refresh_menu(
         };
         let Some(menu) = menus.get_mut(&key) else {
             drop(menus);
-            open_menu(player, state, cfg, period).await;
+            open_menu(player, state, cfg, period, nxskills_active).await;
             return;
         };
         menu.period = period;
         Arc::clone(&menu.inv)
     };
-    let slots = build_quest_slots(state, cfg, period, now_unix_secs()).await;
+    let slots = build_quest_slots(state, cfg, period, now_unix_secs(), nxskills_active).await;
     inv.set_all_items(slots).await;
     player.get_inventory().sync();
 }
@@ -207,22 +280,43 @@ async fn grant_quest_reward(
 
     let player_name = player.get_name();
     if cfg.skillstree_integration {
-        let xp = scaled_skill_xp(q, cfg);
-        if xp > 0 {
-            state.total_sk_xp = state.total_sk_xp.saturating_add(xp);
-            let xp_cmd = format!("sk admin addxp {player_name} {xp} {}", q.branch_en);
-            server_ref
-                .execute_command(xp_cmd, server::CommandSender::Console)
-                .await;
-        }
+        if is_nxskills_loaded(server_ref) {
+            let raw_xp = scaled_skill_xp(q, cfg);
+            let xp = raw_xp.min(MAX_NXSKILLS_XP_CMD);
+            if xp > 0 {
+                if raw_xp > MAX_NXSKILLS_XP_CMD {
+                    warn!(
+                        "Quest {} XP reward ({raw_xp}) exceeded NXSkills limit; clamped to {xp}.",
+                        q.id
+                    );
+                }
+                state.total_sk_xp = state.total_sk_xp.saturating_add(xp);
+                let xp_cmd = format!("sk admin addxp {player_name} {xp} {}", q.branch_en);
+                server_ref
+                    .execute_command(xp_cmd, server::CommandSender::Console)
+                    .await;
+            }
 
-        let pts = scaled_skill_points(q, cfg);
-        if pts > 0 {
-            state.total_sk_pts = state.total_sk_pts.saturating_add(pts);
-            let pts_cmd = format!("sk admin grant {player_name} {pts}");
-            server_ref
-                .execute_command(pts_cmd, server::CommandSender::Console)
-                .await;
+            let raw_pts = scaled_skill_points(q, cfg);
+            let pts = raw_pts.min(MAX_NXSKILLS_PTS_CMD);
+            if pts > 0 {
+                if raw_pts > MAX_NXSKILLS_PTS_CMD {
+                    warn!(
+                        "Quest {} point reward ({raw_pts}) exceeded NXSkills limit; clamped to {pts}.",
+                        q.id
+                    );
+                }
+                state.total_sk_pts = state.total_sk_pts.saturating_add(pts);
+                let pts_cmd = format!("sk admin grant {player_name} {pts}");
+                server_ref
+                    .execute_command(pts_cmd, server::CommandSender::Console)
+                    .await;
+            }
+        } else {
+            warn!(
+                "Skipping NXSkills reward for quest {}: nxskills plugin is not loaded.",
+                q.id
+            );
         }
     }
 
@@ -314,17 +408,27 @@ async fn advance_quest(player: &Player, objective: QuestObjective, amount: u32) 
 }
 
 fn record_hit(entity_id: i32, attacker: Uuid) {
+    let now = now_unix_secs();
     let Ok(mut hits) = RECENT_HITS.lock() else {
         return;
     };
+    hits.retain(|_, (_, ts)| now.saturating_sub(*ts) <= HIT_TTL_SECS);
     if hits.len() >= MAX_TRACKED_HITS && !hits.contains_key(&entity_id) {
-        hits.clear();
+        if let Some(oldest_id) = hits
+            .iter()
+            .min_by_key(|(_, (_, ts))| *ts)
+            .map(|(&id, _)| id)
+        {
+            hits.remove(&oldest_id);
+        }
     }
-    hits.insert(entity_id, attacker);
+    hits.insert(entity_id, (attacker, now));
 }
 
 fn take_hit(entity_id: i32) -> Option<Uuid> {
-    RECENT_HITS.lock().ok()?.remove(&entity_id)
+    let now = now_unix_secs();
+    let (attacker, ts) = RECENT_HITS.lock().ok()?.remove(&entity_id)?;
+    (now.saturating_sub(ts) <= HIT_TTL_SECS).then_some(attacker)
 }
 
 struct QuestOpenCmd {
@@ -335,7 +439,7 @@ impl CommandHandler for QuestOpenCmd {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server_ref: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
         let cfg = current_config();
@@ -347,7 +451,8 @@ impl CommandHandler for QuestOpenCmd {
             return Ok(0);
         };
         let state = load_quests(&player, now_unix_secs()).await;
-        open_menu(&player, &state, &cfg, self.period).await;
+        let nxskills_active = cfg.skillstree_integration && is_nxskills_loaded(&server_ref);
+        open_menu(&player, &state, &cfg, self.period, nxskills_active).await;
         Ok(1)
     }
 }
@@ -567,7 +672,7 @@ impl CommandHandler for QuestAdminRerollCmd {
                 )));
             }
         };
-        let Some(target) = server_ref.get_player_by_name(&target_name) else {
+        let Some(target) = find_online_player_by_name(&server_ref, &target_name) else {
             return Err(CommandError::CommandFailed(rgb_text(
                 &match lang {
                     Lang::En => format!("Player {target_name} is not online."),
@@ -678,19 +783,20 @@ impl EventHandler<InventoryClickEvent> for InventoryClickHandler {
         }
 
         let cfg = current_config();
+        let nxskills_active = cfg.skillstree_integration && is_nxskills_loaded(&server_ref);
         let mut state = load_quests(&player, now_unix_secs()).await;
 
         if slot == SLOT_TAB_DAILY {
             if period != Period::Daily {
                 player.play_sound(Sound::UiButtonClick, SoundCategory::Ui, 0.55, 1.1);
-                refresh_menu(&player, &state, &cfg, Period::Daily).await;
+                refresh_menu(&player, &state, &cfg, Period::Daily, nxskills_active).await;
             }
             return;
         }
         if slot == SLOT_TAB_WEEKLY {
             if period != Period::Weekly {
                 player.play_sound(Sound::UiButtonClick, SoundCategory::Ui, 0.55, 1.1);
-                refresh_menu(&player, &state, &cfg, Period::Weekly).await;
+                refresh_menu(&player, &state, &cfg, Period::Weekly, nxskills_active).await;
             }
             return;
         }
@@ -699,7 +805,7 @@ impl EventHandler<InventoryClickEvent> for InventoryClickHandler {
             if claimed == 0 {
                 player.play_sound(Sound::EntityVillagerNo, SoundCategory::Ui, 0.6, 1.0);
             } else {
-                refresh_menu(&player, &state, &cfg, period).await;
+                refresh_menu(&player, &state, &cfg, period, nxskills_active).await;
             }
             return;
         }
@@ -719,7 +825,7 @@ impl EventHandler<InventoryClickEvent> for InventoryClickHandler {
                         0.04,
                     );
                 }
-                refresh_menu(&player, &state, &cfg, period).await;
+                refresh_menu(&player, &state, &cfg, period, nxskills_active).await;
             } else {
                 player.play_sound(Sound::EntityVillagerNo, SoundCategory::Ui, 0.55, 1.0);
             }
@@ -1018,7 +1124,12 @@ impl EventHandler<EntityDamageByEntityEvent> for DamageHandler {
                 .into_iter()
                 .find(|p| p.as_entity().get_id() as i32 == ev.damager_id)
         };
-        if let Some(player) = attacker {
+        if let Some(player) = attacker
+            && ev
+                .target_world
+                .get_entity_by_id(ev.entity_id)
+                .is_some_and(|e| is_hostile_mob(e.get_type()))
+        {
             record_hit(ev.entity_id, player.get_id());
         }
     }

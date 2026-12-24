@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (build 7) - 2026-12-24
+- Hardened the `NXSkills` reward bridge: checks whether `nxskills` is loaded (`nxskills:use`), clamps XP/points to command bounds (`50_000` XP / `50` pts) with warnings before updating totals, and reflects actual link state in the GUI.
+- Restricted `KillMob` quest hit tracking to hostile mobs only (including 26.4 mobs) with a 30-second TTL and oldest-entry eviction instead of clearing the full hit map.
+- Made `/nxquests admin reroll` player lookup case-insensitive, updated stale `SkillsTree` config comments to `NXSkills`, and marked automated GitHub releases as full releases (`prerelease: false`, `make_latest: true`).
+
 ## 0.1.1 (build 6) - 2026-12-24
 - Made `/nxquests` the primary command (`["nxquests", "quest", "quests", "q"]`) to follow standard `/pluginname help` command patterns (Pumpkin Market Guideline 4.2.1), keeping all short aliases.
 - Updated `/nxquests help` and startup log to display `/nxquests` commands and list aliases.
