@@ -4,7 +4,7 @@ English | [Bahasa Indonesia](README.id.md)
 
 Daily and weekly survival quest board for Pumpkin `0.3.0+`, by **JustSEMI**. Requires **`NXCore`**; optionally rewards **`NXSkills`** XP and points.
 
-- Version: `v0.1.1` (build `7`) | License: MIT | Target: `wasm32-wasip3`
+- License: MIT | Target: `wasm32-wasip3`
 - Permissions: `nxquests:use` (allow), `nxquests:admin` (OP level 2)
 - Features: 5 daily quests (00:00 UTC reset, 12 templates), 5 weekly quests (Monday 00:00 UTC reset, 10 templates), `9x6` Chest GUI with Claim All, and placed-block / crop-age / food-consume anti-exploit checks.
 
@@ -21,12 +21,12 @@ Aliases: `/nxquests`, `/quest`, `/quests`, `/q`
 
 ## Config
 
-Generated at `plugins/data/nxquests/config.toml` (`config_version = 2`). Defaults to `lang = "en"` (set `"id"` for Indonesian). Set `nxskills_integration = false` to run without `NXSkills`, or customize reward multipliers, sounds, and per-quest overrides, then run `/quest admin reload`.
+Generated at `plugins/data/nxquests/config.toml`. Defaults to `lang = "en"` (set `"id"` for Indonesian). Set `nxskills_integration = false` to run without `NXSkills`, or customize reward multipliers, sounds, and per-quest overrides, then run `/quest admin reload`.
 
 ## Install
 
 ```sh
-cargo build --release
+cargo build --release --target wasm32-wasip3
 ```
 
 Copy `nxquests.wasm` and `nxcore.wasm` (plus optional `nxskills.wasm`) into `<server>/plugins/`, then restart Pumpkin. Existing `questboard` player data migrates automatically on read.
