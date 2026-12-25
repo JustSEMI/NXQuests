@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -66,12 +66,65 @@ impl SoundPreset {
     }
 }
 
+fn unescape_toml_double(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn escape_toml_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' | '\r' | '\t' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn is_valid_override_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_item_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.' || b == b'/')
+}
+
 fn strip_quotes(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
-    {
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        unescape_toml_double(&trimmed[1..trimmed.len() - 1])
+    } else if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
         trimmed[1..trimmed.len() - 1].to_string()
     } else {
         trimmed.to_string()
@@ -81,8 +134,14 @@ fn strip_quotes(raw: &str) -> String {
 fn strip_inline_comment(line: &str) -> &str {
     let mut in_double = false;
     let mut in_single = false;
+    let mut escaped = false;
     for (idx, ch) in line.char_indices() {
+        if in_double && escaped {
+            escaped = false;
+            continue;
+        }
         match ch {
+            '\\' if in_double => escaped = true,
             '"' if !in_single => in_double = !in_double,
             '\'' if !in_double => in_single = !in_single,
             '#' if !in_double && !in_single => return &line[..idx],
@@ -97,6 +156,7 @@ pub struct QuestOverride {
     pub target: Option<u32>,
     pub skill_xp: Option<u64>,
     pub skill_points: Option<u32>,
+    pub money: Option<u64>,
     pub reward_item: Option<String>,
     pub reward_count: Option<u8>,
 }
@@ -106,6 +166,7 @@ pub struct PluginConfig {
     pub config_version: u32,
     pub lang: Lang,
     pub skillstree_integration: bool,
+    pub nxessentials_economy: bool,
     pub anti_exploit_placed_blocks: bool,
     pub disable_in_creative: bool,
 
@@ -117,6 +178,8 @@ pub struct PluginConfig {
     pub weekly_bonus_points: u32,
     pub daily_item_multiplier: u8,
     pub weekly_item_multiplier: u8,
+    pub daily_money_reward: u64,
+    pub weekly_money_reward: u64,
 
     pub quest_complete_chat: bool,
     pub quest_complete_overlay: bool,
@@ -135,6 +198,7 @@ impl Default for PluginConfig {
             config_version: CONFIG_VERSION,
             lang: Lang::En,
             skillstree_integration: true,
+            nxessentials_economy: true,
             anti_exploit_placed_blocks: true,
             disable_in_creative: true,
 
@@ -146,6 +210,8 @@ impl Default for PluginConfig {
             weekly_bonus_points: 0,
             daily_item_multiplier: 1,
             weekly_item_multiplier: 1,
+            daily_money_reward: 100,
+            weekly_money_reward: 500,
 
             quest_complete_chat: true,
             quest_complete_overlay: true,
@@ -202,6 +268,17 @@ impl PluginConfig {
         pts.saturating_add(bonus).min(50)
     }
 
+    pub fn effective_money(&self, id: &str, is_daily: bool) -> u64 {
+        if let Some(m) = self.overrides.get(id).and_then(|o| o.money) {
+            return m.min(1_000_000);
+        }
+        if is_daily {
+            self.daily_money_reward
+        } else {
+            self.weekly_money_reward
+        }
+    }
+
     pub fn effective_reward_item<'a>(
         &'a self,
         id: &str,
@@ -226,34 +303,48 @@ impl PluginConfig {
     }
 
     pub fn to_toml(&self) -> String {
+        const CONFIG_HEADER: &str = r#"#  _   ___  ______                 _
+# | \ | \ \/ / _ \ _   _  ___  ___| |_ ___
+# |  \| |\  / | | | | | |/ _ \/ __| __/ __|
+# | |\  |/  \ |_| | |_| |  __/\__ \ |_\__ \
+# |_| \_/_/\_\__\_\\__,_|\___||___/\__|___/
+#
+# Daily and weekly quests for Pumpkin 0.3.0+ (requires NXCore)
+# Author: JustSEMI
+# Reload: /quest reload
+"#;
         let mut out = format!(
-            "# NXQuests configuration by JustSEMI (requires NXCore)\n\
-             # Run /quest admin reload after editing this file.\n\
+            "{CONFIG_HEADER}\n\
              config_version = {}\n\
              \n\
              [general]\n\
-             # Language: \"en\" (English, default) or \"id\" (Indonesian)\n\
+             # Output language: \"en\" or \"id\" (default: \"en\")\n\
              lang = \"{}\"\n\
-             # Grant NXSkills XP & skill points via console commands when claiming quests\n\
+             # Grant NXSkills XP and skill points via console commands when claiming quests\n\
              nxskills_integration = {}\n\
+             # Grant currency via NXEssentials /eco give when claiming quests\n\
+             nxessentials_economy = {}\n\
              # Ignore player-placed blocks so players cannot farm quest progress\n\
              anti_exploit_placed_blocks = {}\n\
              # Skip quest progress while in Creative mode\n\
              disable_in_creative = {}\n\
              \n\
              [rewards]\n\
-             # Percentage multipliers for NXSkills XP rewards (10-1000). 100 = 1.0x.\n\
+             # Percentage multipliers for NXSkills XP rewards (10-1000, 100 = 1.0x)\n\
              daily_xp_multiplier_percent = {}\n\
              weekly_xp_multiplier_percent = {}\n\
-             # Percentage scaling for quest targets (25-500). 50 = half as hard, 200 = twice as hard.\n\
+             # Percentage scaling for quest targets (25-500, 100 = normal)\n\
              daily_target_percent = {}\n\
              weekly_target_percent = {}\n\
              # Extra NXSkills skill points added to every quest (0-10)\n\
              daily_bonus_points = {}\n\
              weekly_bonus_points = {}\n\
-             # Vanilla item reward multiplier (0 disables item rewards, max 4, capped at 64 items)\n\
+             # Vanilla item reward multiplier (0 disables item rewards, max 4, capped at 64)\n\
              daily_item_multiplier = {}\n\
              weekly_item_multiplier = {}\n\
+             # Base currency awarded via NXEssentials /eco give (0 disables)\n\
+             daily_money_reward = {}\n\
+             weekly_money_reward = {}\n\
              \n\
              [notifications]\n\
              quest_complete_chat = {}\n\
@@ -267,7 +358,7 @@ impl PluginConfig {
              \n\
              [quest_overrides]\n\
              # Optional per-quest overrides. Uncomment and edit any entry to customize.\n\
-             # Formats: target.<id> = N | xp.<id> = N | pts.<id> = N | reward.<id> = \"item_id:count\"\n\
+             # Formats: target.<id> = N | xp.<id> = N | pts.<id> = N | money.<id> = N | reward.<id> = \"item_id:count\"\n\
              # Daily IDs:  d_mine_stone, d_mine_ore, d_dig_earth, d_chop_log, d_harvest_crop, d_catch_fish,\n\
              #             d_kill_mob, d_eat_food, d_gain_xp, d_mine_deep, d_timber_run, d_angler_day\n\
              # Weekly IDs: w_mine_stone, w_mine_ore, w_dig_earth, w_chop_log, w_harvest_crop, w_catch_fish,\n\
@@ -280,6 +371,7 @@ impl PluginConfig {
             CONFIG_VERSION,
             self.lang.as_str(),
             self.skillstree_integration,
+            self.nxessentials_economy,
             self.anti_exploit_placed_blocks,
             self.disable_in_creative,
             self.daily_xp_multiplier_percent,
@@ -290,6 +382,8 @@ impl PluginConfig {
             self.weekly_bonus_points,
             self.daily_item_multiplier,
             self.weekly_item_multiplier,
+            self.daily_money_reward,
+            self.weekly_money_reward,
             self.quest_complete_chat,
             self.quest_complete_overlay,
             self.quest_complete_title,
@@ -300,6 +394,9 @@ impl PluginConfig {
         );
 
         for (id, ov) in &self.overrides {
+            if !is_valid_override_id(id) {
+                continue;
+            }
             if let Some(t) = ov.target {
                 out.push_str(&format!("target.{id} = {t}\n"));
             }
@@ -309,21 +406,39 @@ impl PluginConfig {
             if let Some(p) = ov.skill_points {
                 out.push_str(&format!("pts.{id} = {p}\n"));
             }
+            if let Some(m) = ov.money {
+                out.push_str(&format!("money.{id} = {m}\n"));
+            }
             if let Some(item) = &ov.reward_item {
-                let cnt = ov.reward_count.unwrap_or(1);
-                out.push_str(&format!("reward.{id} = \"{item}:{cnt}\"\n"));
+                let safe_item = escape_toml_string(item);
+                if is_valid_item_id(&safe_item) {
+                    let cnt = ov.reward_count.unwrap_or(1).min(64);
+                    out.push_str(&format!("reward.{id} = \"{safe_item}:{cnt}\"\n"));
+                }
             } else if let Some(cnt) = ov.reward_count {
-                out.push_str(&format!("reward.{id} = \":{cnt}\"\n"));
+                out.push_str(&format!("reward.{id} = \":{}\"\n", cnt.min(64)));
             }
         }
         out
     }
 
+    #[cfg(test)]
     pub fn parse_into(&mut self, text: &str) {
-        self.config_version = 1;
+        let _ = self.parse_into_checked(text);
+    }
+
+    pub fn parse_into_checked(&mut self, text: &str) -> Result<(), String> {
+        let mut section = String::new();
+        let mut saw_version = false;
+        let mut malformed_version: Option<String> = None;
+
         for raw_line in text.lines() {
             let line = strip_inline_comment(raw_line).trim();
-            if line.is_empty() || (line.starts_with('[') && line.ends_with(']')) {
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(sec) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                section = sec.trim().to_ascii_lowercase();
                 continue;
             }
             let Some((key, raw_val)) = line.split_once('=') else {
@@ -332,148 +447,249 @@ impl PluginConfig {
             let key = key.trim();
             let val = raw_val.trim();
 
-            if let Some(id) = key.strip_prefix("target.").map(str::trim)
-                && !id.is_empty()
-                && let Ok(v) = val.parse::<u32>()
-            {
-                self.overrides.entry(id.to_string()).or_default().target = Some(v.clamp(1, 100_000));
-                continue;
-            }
-            if let Some(id) = key.strip_prefix("xp.").map(str::trim)
-                && !id.is_empty()
-                && let Ok(v) = val.parse::<u64>()
-            {
-                self.overrides.entry(id.to_string()).or_default().skill_xp = Some(v.min(50_000));
-                continue;
-            }
-            if let Some(id) = key.strip_prefix("pts.").map(str::trim)
-                && !id.is_empty()
-                && let Ok(v) = val.parse::<u32>()
-            {
-                self.overrides.entry(id.to_string()).or_default().skill_points = Some(v.min(50));
-                continue;
-            }
-            if let Some(id) = key.strip_prefix("reward.").map(str::trim)
-                && !id.is_empty()
-            {
-                let spec = strip_quotes(val);
-                let (item_part, cnt_part) = spec.split_once(':').unwrap_or((spec.as_str(), "1"));
-                let ov = self.overrides.entry(id.to_string()).or_default();
-                let item_clean = item_part.trim().strip_prefix("minecraft:").unwrap_or(item_part.trim());
-                if !item_clean.is_empty() {
-                    ov.reward_item = Some(item_clean.to_string());
-                }
-                if let Ok(cnt) = cnt_part.trim().parse::<u8>() {
-                    ov.reward_count = Some(cnt.min(64));
+            if key == "config_version" && (section.is_empty() || section == "general") {
+                saw_version = true;
+                match val.parse::<u32>() {
+                    Ok(v) if v >= 1 => self.config_version = v,
+                    _ => malformed_version = Some(val.to_string()),
                 }
                 continue;
             }
 
-            match key {
-                "config_version" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.config_version = v;
-                    }
+            let allow_overrides = section.is_empty() || section == "quest_overrides";
+            if allow_overrides {
+                if let Some(id) = key.strip_prefix("target.").map(str::trim)
+                    && is_valid_override_id(id)
+                    && let Ok(v) = val.parse::<u32>()
+                {
+                    self.overrides.entry(id.to_string()).or_default().target =
+                        Some(v.clamp(1, 100_000));
+                    continue;
                 }
-                "lang" => {
-                    if let Some(lang) = Lang::parse(val) {
-                        self.lang = lang;
-                    }
+                if let Some(id) = key.strip_prefix("xp.").map(str::trim)
+                    && is_valid_override_id(id)
+                    && let Ok(v) = val.parse::<u64>()
+                {
+                    self.overrides.entry(id.to_string()).or_default().skill_xp =
+                        Some(v.min(50_000));
+                    continue;
                 }
-                "nxskills_integration" | "skillstree_integration" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.skillstree_integration = v;
-                    }
+                if let Some(id) = key.strip_prefix("pts.").map(str::trim)
+                    && is_valid_override_id(id)
+                    && let Ok(v) = val.parse::<u32>()
+                {
+                    self.overrides
+                        .entry(id.to_string())
+                        .or_default()
+                        .skill_points = Some(v.min(50));
+                    continue;
                 }
-                "anti_exploit_placed_blocks" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.anti_exploit_placed_blocks = v;
-                    }
+                if let Some(id) = key.strip_prefix("money.").map(str::trim)
+                    && is_valid_override_id(id)
+                    && let Ok(v) = val.parse::<u64>()
+                {
+                    self.overrides.entry(id.to_string()).or_default().money =
+                        Some(v.min(1_000_000));
+                    continue;
                 }
-                "disable_in_creative" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.disable_in_creative = v;
+                if let Some(id) = key.strip_prefix("reward.").map(str::trim)
+                    && is_valid_override_id(id)
+                {
+                    let spec = strip_quotes(val);
+                    let (item_part, cnt_part) =
+                        spec.split_once(':').unwrap_or((spec.as_str(), "1"));
+                    let item_clean = item_part
+                        .trim()
+                        .strip_prefix("minecraft:")
+                        .unwrap_or(item_part.trim());
+                    let cnt_opt = cnt_part.trim().parse::<u8>().ok().map(|c| c.min(64));
+                    if (!item_clean.is_empty() && is_valid_item_id(item_clean))
+                        || (item_clean.is_empty() && cnt_opt.is_some())
+                    {
+                        let ov = self.overrides.entry(id.to_string()).or_default();
+                        if !item_clean.is_empty() {
+                            ov.reward_item = Some(item_clean.to_string());
+                        }
+                        if let Some(cnt) = cnt_opt {
+                            ov.reward_count = Some(cnt);
+                        }
                     }
+                    continue;
                 }
-                "daily_xp_multiplier_percent" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.daily_xp_multiplier_percent = v.clamp(10, 1000);
+            }
+
+            if section.is_empty() || section == "general" {
+                match key {
+                    "lang" => {
+                        if let Some(lang) = Lang::parse(val) {
+                            self.lang = lang;
+                        }
+                        continue;
                     }
-                }
-                "weekly_xp_multiplier_percent" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.weekly_xp_multiplier_percent = v.clamp(10, 1000);
+                    "nxskills_integration" | "skillstree_integration" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.skillstree_integration = v;
+                        }
+                        continue;
                     }
-                }
-                "daily_target_percent" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.daily_target_percent = v.clamp(25, 500);
+                    "nxessentials_economy" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.nxessentials_economy = v;
+                        }
+                        continue;
                     }
-                }
-                "weekly_target_percent" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.weekly_target_percent = v.clamp(25, 500);
+                    "anti_exploit_placed_blocks" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.anti_exploit_placed_blocks = v;
+                        }
+                        continue;
                     }
-                }
-                "daily_bonus_points" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.daily_bonus_points = v.min(10);
+                    "disable_in_creative" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.disable_in_creative = v;
+                        }
+                        continue;
                     }
+                    _ => {}
                 }
-                "weekly_bonus_points" => {
-                    if let Ok(v) = val.parse::<u32>() {
-                        self.weekly_bonus_points = v.min(10);
+            }
+
+            if section.is_empty() || section == "rewards" {
+                match key {
+                    "daily_xp_multiplier_percent" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.daily_xp_multiplier_percent = v.clamp(10, 1000);
+                        }
+                        continue;
                     }
-                }
-                "daily_item_multiplier" => {
-                    if let Ok(v) = val.parse::<u8>() {
-                        self.daily_item_multiplier = v.min(4);
+                    "weekly_xp_multiplier_percent" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.weekly_xp_multiplier_percent = v.clamp(10, 1000);
+                        }
+                        continue;
                     }
-                }
-                "weekly_item_multiplier" => {
-                    if let Ok(v) = val.parse::<u8>() {
-                        self.weekly_item_multiplier = v.min(4);
+                    "daily_target_percent" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.daily_target_percent = v.clamp(25, 500);
+                        }
+                        continue;
                     }
-                }
-                "quest_complete_chat" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.quest_complete_chat = v;
+                    "weekly_target_percent" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.weekly_target_percent = v.clamp(25, 500);
+                        }
+                        continue;
                     }
-                }
-                "quest_complete_overlay" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.quest_complete_overlay = v;
+                    "daily_bonus_points" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.daily_bonus_points = v.min(10);
+                        }
+                        continue;
                     }
-                }
-                "quest_complete_title" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.quest_complete_title = v;
+                    "weekly_bonus_points" => {
+                        if let Ok(v) = val.parse::<u32>() {
+                            self.weekly_bonus_points = v.min(10);
+                        }
+                        continue;
                     }
-                }
-                "quest_complete_sound" => {
-                    if let Some(s) = SoundPreset::parse(val) {
-                        self.quest_complete_sound = s;
+                    "daily_item_multiplier" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            self.daily_item_multiplier = v.min(4);
+                        }
+                        continue;
                     }
-                }
-                "quest_claim_sound" => {
-                    if let Some(s) = SoundPreset::parse(val) {
-                        self.quest_claim_sound = s;
+                    "weekly_item_multiplier" => {
+                        if let Ok(v) = val.parse::<u8>() {
+                            self.weekly_item_multiplier = v.min(4);
+                        }
+                        continue;
                     }
-                }
-                "quest_claim_particles" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.quest_claim_particles = v;
+                    "daily_money_reward" => {
+                        if let Ok(v) = val.parse::<u64>() {
+                            self.daily_money_reward = v.min(1_000_000);
+                        }
+                        continue;
                     }
-                }
-                "join_ready_reminder" => {
-                    if let Ok(v) = val.parse::<bool>() {
-                        self.join_ready_reminder = v;
+                    "weekly_money_reward" => {
+                        if let Ok(v) = val.parse::<u64>() {
+                            self.weekly_money_reward = v.min(1_000_000);
+                        }
+                        continue;
                     }
+                    _ => {}
                 }
-                _ => {}
+            }
+
+            if section.is_empty() || section == "notifications" {
+                match key {
+                    "quest_complete_chat" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.quest_complete_chat = v;
+                        }
+                    }
+                    "quest_complete_overlay" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.quest_complete_overlay = v;
+                        }
+                    }
+                    "quest_complete_title" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.quest_complete_title = v;
+                        }
+                    }
+                    "quest_complete_sound" => {
+                        if let Some(s) = SoundPreset::parse(val) {
+                            self.quest_complete_sound = s;
+                        }
+                    }
+                    "quest_claim_sound" => {
+                        if let Some(s) = SoundPreset::parse(val) {
+                            self.quest_claim_sound = s;
+                        }
+                    }
+                    "quest_claim_particles" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.quest_claim_particles = v;
+                        }
+                    }
+                    "join_ready_reminder" => {
+                        if let Ok(v) = val.parse::<bool>() {
+                            self.join_ready_reminder = v;
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
+
+        if let Some(bad) = malformed_version {
+            // Keep CONFIG_VERSION so callers do not auto-rewrite a corrupted header.
+            self.config_version = CONFIG_VERSION;
+            return Err(format!("invalid config_version value: {bad}"));
+        }
+        if !saw_version {
+            self.config_version = 1;
+        }
+        Ok(())
     }
+}
+
+fn write_file_atomic(path: &Path, content: &str) -> Result<(), String> {
+    let tmp = path.with_extension("toml.tmp");
+    {
+        use std::io::Write;
+        let mut file = fs::File::create(&tmp)
+            .map_err(|err| format!("failed to create temp config file: {err}"))?;
+        file.write_all(content.as_bytes())
+            .map_err(|err| format!("failed to write temp config file: {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("failed to sync temp config file: {err}"))?;
+    }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("failed to replace config.toml atomically: {err}"));
+    }
+    Ok(())
 }
 
 pub fn config_path(data_dir: &Path) -> PathBuf {
@@ -492,17 +708,17 @@ pub fn load_or_create_config(data_dir: &Path) -> Result<PluginConfig, String> {
     if path.exists() {
         let content = fs::read_to_string(&path)
             .map_err(|err| format!("failed to read config.toml: {err}"))?;
-        cfg.parse_into(&content);
+        cfg.parse_into_checked(&content)?;
         if cfg.config_version < CONFIG_VERSION {
             let backup = data_dir.join("config.toml.bak");
-            let _ = fs::write(&backup, &content);
+            if !backup.exists() {
+                write_file_atomic(&backup, &content)?;
+            }
             cfg.config_version = CONFIG_VERSION;
-            fs::write(&path, cfg.to_toml())
-                .map_err(|err| format!("failed to upgrade config.toml: {err}"))?;
+            write_file_atomic(&path, &cfg.to_toml())?;
         }
     } else {
-        fs::write(&path, cfg.to_toml())
-            .map_err(|err| format!("failed to write config.toml: {err}"))?;
+        write_file_atomic(&path, &cfg.to_toml())?;
     }
     Ok(cfg)
 }
@@ -549,5 +765,43 @@ mod tests {
         assert_eq!(reparsed.lang, Lang::Id);
         assert_eq!(reparsed.effective_target("d_mine_ore", 14, true), 8);
         assert_eq!(reparsed.effective_reward_item("d_mine_ore", "iron_ingot", 4, true), ("diamond", 2));
+    }
+
+    #[test]
+    fn malformed_version_and_wrong_section_are_guarded() {
+        let mut cfg = PluginConfig::default();
+        let err = cfg.parse_into_checked("config_version = abc\n[general]\nlang = \"id\"\n");
+        assert!(err.is_err());
+        assert_eq!(cfg.config_version, CONFIG_VERSION);
+
+        let mut sec_cfg = PluginConfig::default();
+        sec_cfg.parse_into(
+            "config_version = 3\n\
+             [other]\n\
+             lang = \"id\"\n\
+             target.d_mine_ore = 99\n\
+             [quest_overrides]\n\
+             reward.d_bad = \"bad\\\"item:2\"\n",
+        );
+        assert_eq!(sec_cfg.lang, Lang::En);
+        assert!(!sec_cfg.overrides.contains_key("d_mine_ore"));
+        assert!(!sec_cfg.overrides.contains_key("d_bad"));
+    }
+
+    #[test]
+    fn backup_is_preserved_and_atomic_write_succeeds() {
+        let dir = std::env::temp_dir().join(format!("nxquests_cfg_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let cfg_path = dir.join("config.toml");
+        let bak_path = dir.join("config.toml.bak");
+        fs::write(&cfg_path, "[general]\nlang = \"id\"\n").unwrap();
+        fs::write(&bak_path, "original backup").unwrap();
+
+        let loaded = load_or_create_config(&dir).unwrap();
+        assert_eq!(loaded.lang, Lang::Id);
+        assert_eq!(loaded.config_version, CONFIG_VERSION);
+        assert_eq!(fs::read_to_string(&bak_path).unwrap(), "original backup");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

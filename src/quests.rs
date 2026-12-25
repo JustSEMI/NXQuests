@@ -430,33 +430,38 @@ pub fn format_duration(secs: u64) -> String {
 }
 
 fn select_unique<'a>(pool: &'a [QuestTemplate], seed: u64) -> [&'a QuestTemplate; QUESTS_PER_PERIOD] {
-    let mut picked: Vec<usize> = Vec::with_capacity(QUESTS_PER_PERIOD);
-    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(0xD1B5_4A32_D192_ED03);
+    let mut picked = [0usize; QUESTS_PER_PERIOD];
+    let mut picked_len = 0usize;
+    let mut state = seed
+        .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(0xD1B5_4A32_D192_ED03);
     // First pass prefers distinct objectives for a balanced board.
     for _ in 0..48 {
-        if picked.len() == QUESTS_PER_PERIOD {
+        if picked_len == QUESTS_PER_PERIOD {
             break;
         }
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
         let idx = (state as usize) % pool.len();
-        if picked.contains(&idx) {
+        if picked[..picked_len].contains(&idx) {
             continue;
         }
         let obj = pool[idx].objective;
-        if picked.iter().any(|&p| pool[p].objective == obj) {
+        if picked[..picked_len].iter().any(|&p| pool[p].objective == obj) {
             continue;
         }
-        picked.push(idx);
+        picked[picked_len] = idx;
+        picked_len += 1;
     }
     // Fallback fill if the pool has fewer distinct objectives than QUESTS_PER_PERIOD.
     for i in 0..pool.len() {
-        if picked.len() == QUESTS_PER_PERIOD {
+        if picked_len == QUESTS_PER_PERIOD {
             break;
         }
-        if !picked.contains(&i) {
-            picked.push(i);
+        if !picked[..picked_len].contains(&i) {
+            picked[picked_len] = i;
+            picked_len += 1;
         }
     }
     [
@@ -493,17 +498,20 @@ pub struct PlayerQuestState {
 
 impl PlayerQuestState {
     pub fn sync_period(&mut self, now_secs: u64) -> bool {
+        if now_secs == 0 {
+            return false;
+        }
         let cur_day = day_id(now_secs);
         let cur_week = week_id(now_secs);
         let mut changed = false;
-        if self.day_id != cur_day {
+        if cur_day > self.day_id {
             self.day_id = cur_day;
             self.daily_offset = 0;
             self.daily_prog = [0; QUESTS_PER_PERIOD];
             self.daily_claimed = [false; QUESTS_PER_PERIOD];
             changed = true;
         }
-        if self.week_id != cur_week {
+        if cur_week > self.week_id {
             self.week_id = cur_week;
             self.weekly_offset = 0;
             self.weekly_prog = [0; QUESTS_PER_PERIOD];
@@ -643,7 +651,15 @@ impl PlayerQuestState {
 }
 
 pub fn pack_u32_arr(arr: &[u32; QUESTS_PER_PERIOD]) -> String {
-    arr.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(",")
+    use std::fmt::Write;
+    let mut out = String::with_capacity(QUESTS_PER_PERIOD * 6);
+    for (i, v) in arr.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, "{v}");
+    }
+    out
 }
 
 pub fn unpack_u32_arr(raw: &str) -> [u32; QUESTS_PER_PERIOD] {
@@ -657,10 +673,14 @@ pub fn unpack_u32_arr(raw: &str) -> [u32; QUESTS_PER_PERIOD] {
 }
 
 pub fn pack_bool_arr(arr: &[bool; QUESTS_PER_PERIOD]) -> String {
-    arr.iter()
-        .map(|&v| if v { "1" } else { "0" })
-        .collect::<Vec<_>>()
-        .join(",")
+    let mut out = String::with_capacity(QUESTS_PER_PERIOD * 2);
+    for (i, &v) in arr.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push(if v { '1' } else { '0' });
+    }
+    out
 }
 
 pub fn unpack_bool_arr(raw: &str) -> [bool; QUESTS_PER_PERIOD] {
@@ -713,9 +733,55 @@ pub fn is_crop_mature(block_key: &str, properties: &[(String, String)]) -> bool 
         return true;
     };
     let Some((_, value)) = properties.iter().find(|(k, _)| k == "age") else {
-        return true;
+        return false;
     };
     value.parse::<u32>().is_ok_and(|age| age >= required)
+}
+
+pub fn is_edible_food_key(item_key: &str) -> bool {
+    matches!(
+        item_key,
+        "apple"
+            | "baked_potato"
+            | "beef"
+            | "beetroot"
+            | "beetroot_soup"
+            | "bread"
+            | "carrot"
+            | "chicken"
+            | "chorus_fruit"
+            | "cod"
+            | "cooked_beef"
+            | "cooked_chicken"
+            | "cooked_cod"
+            | "cooked_mutton"
+            | "cooked_porkchop"
+            | "cooked_rabbit"
+            | "cooked_salmon"
+            | "cookie"
+            | "dried_kelp"
+            | "enchanted_golden_apple"
+            | "glow_berries"
+            | "golden_apple"
+            | "golden_carrot"
+            | "honey_bottle"
+            | "melon_slice"
+            | "mushroom_stew"
+            | "mutton"
+            | "poisonous_potato"
+            | "porkchop"
+            | "potato"
+            | "pufferfish"
+            | "pumpkin_pie"
+            | "rabbit"
+            | "rabbit_stew"
+            | "rotten_flesh"
+            | "salmon"
+            | "spider_eye"
+            | "suspicious_stew"
+            | "sweet_berries"
+            | "tropical_fish"
+    )
 }
 
 #[cfg(test)]
@@ -767,7 +833,25 @@ mod tests {
         assert_eq!(format_duration(3720), "1h 2m");
         assert_eq!(format_duration(90_000), "1d 1h");
         assert!(!is_crop_mature("minecraft:wheat", &[("age".into(), "4".into())]));
+        assert!(!is_crop_mature("minecraft:wheat", &[]));
         assert!(is_crop_mature("minecraft:wheat", &[("age".into(), "7".into())]));
+        assert!(is_edible_food_key("cooked_beef"));
+        assert!(!is_edible_food_key("potion"));
+        assert!(!is_edible_food_key("milk_bucket"));
+        assert!(normalize_item_key_eq("Minecraft:Cooked_Beef", "cooked_beef"));
+        assert!(!normalize_item_key_eq("minecraft:bread", "cooked_beef"));
+    }
+
+    #[test]
+    fn clock_rollback_does_not_reset_progress() {
+        let mut st = PlayerQuestState::default();
+        let t0 = 1_766_500_000u64;
+        assert!(st.sync_period(t0));
+        let q0 = st.active_daily()[0];
+        let _ = st.record_progress(t0, q0.objective, 1);
+        assert!(!st.sync_period(0));
+        assert!(!st.sync_period(t0 - SECS_PER_DAY * 3));
+        assert_eq!(st.daily_prog[0], 1);
     }
 
     #[test]
@@ -883,11 +967,28 @@ pub enum ConsumePollOutcome {
 
 pub fn normalize_item_key(raw: &str) -> String {
     let trimmed = raw.trim();
-    trimmed
-        .strip_prefix("minecraft:")
-        .or_else(|| trimmed.strip_prefix("Minecraft:"))
-        .unwrap_or(trimmed)
-        .to_ascii_lowercase()
+    let stripped = if trimmed
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("minecraft:"))
+    {
+        &trimmed[10..]
+    } else {
+        trimmed
+    };
+    stripped.to_ascii_lowercase()
+}
+
+pub fn normalize_item_key_eq(raw: &str, normalized_target: &str) -> bool {
+    let trimmed = raw.trim();
+    let stripped = if trimmed
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("minecraft:"))
+    {
+        &trimmed[10..]
+    } else {
+        trimmed
+    };
+    stripped.eq_ignore_ascii_case(normalized_target)
 }
 
 pub fn apply_consume_event(

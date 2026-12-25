@@ -126,6 +126,7 @@ async fn quest_item(
     claimed: bool,
     cfg: &PluginConfig,
     nxskills_active: bool,
+    economy_active: bool,
 ) -> ItemStack {
     let lang = cfg.lang;
     let accent = match q.period {
@@ -182,8 +183,8 @@ async fn quest_item(
     }
 
     if nxskills_active {
-        let xp = scaled_skill_xp(q, cfg);
-        let pts = scaled_skill_points(q, cfg);
+        let xp = scaled_skill_xp(q, cfg).min(crate::MAX_NXSKILLS_XP_CMD);
+        let pts = scaled_skill_points(q, cfg).min(crate::MAX_NXSKILLS_PTS_CMD);
         if xp > 0 {
             lore.push(plain(
                 &format!("  +{xp} {} XP", branch_display(q.branch_en, lang)),
@@ -197,6 +198,16 @@ async fn quest_item(
                     tr(lang, "Skill Point(s)", "Poin Skill")
                 ),
                 ACCENT_READY,
+            ));
+        }
+    }
+
+    if economy_active {
+        let money = cfg.effective_money(q.id, q.period == Period::Daily);
+        if money > 0 {
+            lore.push(plain(
+                &format!("  +{money} {}", tr(lang, "Balance", "Saldo")),
+                ACCENT_DONE,
             ));
         }
     }
@@ -226,18 +237,21 @@ pub async fn build_quest_slots(
     period: Period,
     now_secs: u64,
     nxskills_active: bool,
+    economy_active: bool,
 ) -> Vec<Option<ItemStack>> {
     let lang = cfg.lang;
     let mut slots: Vec<Option<ItemStack>> = (0..54).map(|_| None).collect();
 
+    let black_pane = pane("black_stained_glass_pane", " ").await;
     for slot in [
         1usize, 2, 6, 7, 9, 17, 18, 26, 27, 35, 36, 44, 45, 46, 47, 48, 50, 51, 52,
     ] {
-        slots[slot] = Some(pane("black_stained_glass_pane", " ").await);
+        slots[slot] = Some(black_pane.clone().await);
     }
+    let gray_pane = pane("gray_stained_glass_pane", " ").await;
     for slot in 10usize..=43 {
         if slots[slot].is_none() {
-            slots[slot] = Some(pane("gray_stained_glass_pane", " ").await);
+            slots[slot] = Some(gray_pane.clone().await);
         }
     }
 
@@ -379,8 +393,10 @@ pub async fn build_quest_slots(
         Period::Weekly => (state.active_weekly(), state.weekly_prog, state.weekly_claimed),
     };
     for i in 0..QUESTS_PER_PERIOD {
-        slots[QUEST_SLOTS[i] as usize] =
-            Some(quest_item(templates[i], progs[i], claimed_arr[i], cfg, nxskills_active).await);
+        slots[QUEST_SLOTS[i] as usize] = Some(
+            quest_item(templates[i], progs[i], claimed_arr[i], cfg, nxskills_active, economy_active)
+                .await,
+        );
     }
 
     slots[SLOT_LINK_STATUS as usize] = Some(
@@ -439,11 +455,7 @@ pub async fn build_quest_slots(
                 plain(&format!("{}: {w_reset}", tr(lang, "Weekly reset", "Reset mingguan")), ACCENT_WEEKLY),
                 plain("/quest daily | /quest weekly | /quest claim", TEXT_LOCKED),
                 plain(
-                    &format!(
-                        "NXQuests v{} (b{}) by JustSEMI",
-                        env!("CARGO_PKG_VERSION"),
-                        crate::PLUGIN_BUILD
-                    ),
+                    &format!("NXQuests v{} by JustSEMI", env!("CARGO_PKG_VERSION")),
                     TEXT_LOCKED,
                 ),
             ],
@@ -472,6 +484,7 @@ pub async fn create_quest_gui(
     period: Period,
     now_secs: u64,
     nxskills_active: bool,
+    economy_active: bool,
 ) -> (Gui, Inventory) {
     let title = TextComponent::text(tr(cfg.lang, "NXQuests", "NXQuests"))
         .color_rgb(TITLE_CHARCOAL)
@@ -481,7 +494,7 @@ pub async fn create_quest_gui(
     gui.set_allow_put_items(false).await;
 
     let inv = gui.get_inventory().await;
-    let slots = build_quest_slots(state, cfg, period, now_secs, nxskills_active).await;
+    let slots = build_quest_slots(state, cfg, period, now_secs, nxskills_active, economy_active).await;
     inv.set_all_items(slots).await;
     (gui, inv)
 }

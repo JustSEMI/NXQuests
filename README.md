@@ -16,12 +16,12 @@ Aliases: `/nxquests`, `/quest`, `/quests`, `/q`
 - `/nxquests claim`: claim all finished rewards
 - `/nxquests info`: view progress and reset timers
 - `/nxquests version` (`/nxquests ver`) / `/nxquests help`: show version or help
-- `/nxquests admin reload`: reload `config.toml` (OP or console)
-- `/nxquests admin reroll <player>`: reroll a player's quests (OP or console)
+- `/nxquests reload`: reload `config.toml` (OP or console)
+- `/nxquests reroll <player>`: reroll a player's quests (OP or console)
 
 ## Config
 
-Generated at `plugins/data/nxquests/config.toml`. Defaults to `lang = "en"` (set `"id"` for Indonesian). Set `nxskills_integration = false` to run without `NXSkills`, or customize reward multipliers, sounds, and per-quest overrides, then run `/quest admin reload`.
+Generated at `plugins/data/nxquests/config.toml`. Defaults to `lang = "en"` (set `"id"` for Indonesian). Set `nxskills_integration = false` to run without `NXSkills`, or customize reward multipliers, sounds, and per-quest overrides, then run `/quest reload`.
 
 ## Install
 

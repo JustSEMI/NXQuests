@@ -16,12 +16,12 @@ Alias: `/nxquests`, `/quest`, `/quests`, `/q`
 - `/nxquests claim`: mengklaim semua hadiah misi yang sudah selesai
 - `/nxquests info`: melihat progres dan hitung mundur reset
 - `/nxquests version` (`/nxquests ver`) / `/nxquests help`: menampilkan versi atau bantuan
-- `/nxquests admin reload`: memuat ulang `config.toml` (OP atau konsol)
-- `/nxquests admin reroll <player>`: mengacak ulang misi pemain (OP atau konsol)
+- `/nxquests reload`: memuat ulang `config.toml` (OP atau konsol)
+- `/nxquests reroll <player>`: mengacak ulang misi pemain (OP atau konsol)
 
 ## Config
 
-Dibuat otomatis di `plugins/data/nxquests/config.toml`. Bahasa default adalah `lang = "en"` (ubah ke `"id"` untuk Bahasa Indonesia). Set `nxskills_integration = false` jika ingin dijalankan tanpa `NXSkills`, atau atur pengali hadiah, suara, dan override tiap misi lalu jalankan `/quest admin reload`.
+Dibuat otomatis di `plugins/data/nxquests/config.toml`. Bahasa default adalah `lang = "en"` (ubah ke `"id"` untuk Bahasa Indonesia). Set `nxskills_integration = false` jika ingin dijalankan tanpa `NXSkills`, atau atur pengali hadiah, suara, dan override tiap misi lalu jalankan `/quest reload`.
 
 ## Instalasi
 

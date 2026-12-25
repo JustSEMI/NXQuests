@@ -20,22 +20,24 @@ const KEY_TOTAL_SK_PTS: &str = "total_sk_pts";
 
 pub async fn load_quests(player: &Player, now_secs: u64) -> PlayerQuestState {
     let mut state = PlayerQuestState::default();
+    let ns_day = player.get_long(NAMESPACE, KEY_DAY).await;
+    let ns_week = player.get_long(NAMESPACE, KEY_WEEK).await;
     // One-time fallback to legacy `questboard` namespace so existing saves survive rename.
-    let ns = if player.get_long(NAMESPACE, KEY_DAY).await.is_some()
-        || player.get_long(NAMESPACE, KEY_WEEK).await.is_some()
-    {
-        NAMESPACE
-    } else if player.get_long(LEGACY_NAMESPACE, KEY_DAY).await.is_some()
-        || player.get_long(LEGACY_NAMESPACE, KEY_WEEK).await.is_some()
-    {
-        LEGACY_NAMESPACE
+    let (ns, day_val, week_val) = if ns_day.is_some() || ns_week.is_some() {
+        (NAMESPACE, ns_day, ns_week)
     } else {
-        NAMESPACE
+        let leg_day = player.get_long(LEGACY_NAMESPACE, KEY_DAY).await;
+        let leg_week = player.get_long(LEGACY_NAMESPACE, KEY_WEEK).await;
+        if leg_day.is_some() || leg_week.is_some() {
+            (LEGACY_NAMESPACE, leg_day, leg_week)
+        } else {
+            (NAMESPACE, None, None)
+        }
     };
-    if let Some(v) = player.get_long(ns, KEY_DAY).await {
+    if let Some(v) = day_val {
         state.day_id = v.max(0) as u64;
     }
-    if let Some(v) = player.get_long(ns, KEY_WEEK).await {
+    if let Some(v) = week_val {
         state.week_id = v.max(0) as u64;
     }
     if let Some(v) = player.get_long(ns, KEY_DAILY_OFF).await {
