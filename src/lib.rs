@@ -60,8 +60,21 @@ type HitKey = (String, i64);
 
 const PLUGIN_AUTHOR: &str = "JustSEMI";
 const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
-const PERM_USE: &str = "nxquests:use";
-const PERM_ADMIN: &str = "nxquests:admin";
+const PERM_ROOT: &str = "nxquests:command";
+const PERM_MENU: &str = "nxquests:command.menu";
+const PERM_CLAIM: &str = "nxquests:command.claim";
+const PERM_INFO: &str = "nxquests:command.info";
+const PERM_HELP: &str = "nxquests:command.help";
+const PERM_REROLL: &str = "nxquests:command.reroll";
+const PERM_RELOAD: &str = "nxquests:command.reload";
+
+async fn require_perm(sender: &CommandSender, node: &str) -> std::result::Result<(), CommandError> {
+    if sender.is_console() || sender.has_permission(node.to_string()).await {
+        Ok(())
+    } else {
+        Err(CommandError::PermissionDenied)
+    }
+}
 const MAX_TRACKED_HITS: usize = 512;
 const HIT_TTL_SECS: u64 = 30;
 const MAX_PLACED_BLOCKS: usize = 32_768;
@@ -216,9 +229,9 @@ fn get_plugin_caps(server_ref: &Server) -> (bool, bool) {
     let mut nxskills = false;
     let mut economy = false;
     for perm in server_ref.get_all_permissions() {
-        if perm.node == "nxskills:use" {
+        if perm.node.starts_with("nxskills:") {
             nxskills = true;
-        } else if perm.node == "nxessentials:eco" {
+        } else if perm.node == "nxessentials:command.eco" || perm.node == "nxessentials:eco" {
             economy = true;
         }
         if nxskills && economy {
@@ -957,6 +970,7 @@ impl CommandHandler for QuestOpenCmd {
         server_ref: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
+        require_perm(&sender, PERM_MENU).await?;
         let Some(cfg) = current_config() else {
             return Err(CommandError::CommandFailed(rgb_text(
                 "NXQuests configuration state is unavailable.",
@@ -994,6 +1008,7 @@ impl CommandHandler for QuestClaimCmd {
         server_ref: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
+        require_perm(&sender, PERM_CLAIM).await?;
         let Some(cfg) = current_config() else {
             return Err(CommandError::CommandFailed(rgb_text(
                 "NXQuests configuration state is unavailable.",
@@ -1052,6 +1067,7 @@ impl CommandHandler for QuestInfoCmd {
         _server: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
+        require_perm(&sender, PERM_INFO).await?;
         let Some(cfg) = current_config() else {
             return Err(CommandError::CommandFailed(rgb_text(
                 "NXQuests configuration state is unavailable.",
@@ -1106,6 +1122,7 @@ impl CommandHandler for QuestVersionCmd {
         _server: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
+        require_perm(&sender, PERM_HELP).await?;
         let lang = current_config().map(|c| c.lang).unwrap_or(Lang::En);
         sender.send_message(
             styled_text(
@@ -1135,6 +1152,7 @@ impl CommandHandler for QuestHelpCmd {
         _server: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
+        require_perm(&sender, PERM_HELP).await?;
         let lang = current_config().map(|c| c.lang).unwrap_or(Lang::En);
         sender.send_message(
             TextComponent::text(&format!("NXQuests v{PLUGIN_VERSION} by {PLUGIN_AUTHOR}"))
@@ -1167,7 +1185,10 @@ impl CommandHandler for QuestHelpCmd {
         for line in lines {
             sender.send_message(rgb_text(line, COLOR_CREAM));
         }
-        if sender.is_console() || sender.has_permission(PERM_ADMIN.to_string()).await {
+        if sender.is_console()
+            || sender.has_permission(PERM_RELOAD.to_string()).await
+            || sender.has_permission(PERM_REROLL.to_string()).await
+        {
             sender.send_message(rgb_text(
                 "/nxquests reload | /nxquests reroll <player>",
                 COLOR_MUTED,
@@ -1186,7 +1207,7 @@ impl CommandHandler for QuestAdminReloadCmd {
         _server: Server,
         _args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
-        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
+        if !sender.is_console() && !sender.has_permission(PERM_RELOAD.to_string()).await {
             return Err(CommandError::PermissionDenied);
         }
         let lang = current_config().map(|c| c.lang).unwrap_or(Lang::En);
@@ -1236,7 +1257,7 @@ impl CommandHandler for QuestAdminRerollCmd {
         server_ref: Server,
         args: ConsumedArgs,
     ) -> std::result::Result<i32, CommandError> {
-        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
+        if !sender.is_console() && !sender.has_permission(PERM_REROLL.to_string()).await {
             return Err(CommandError::PermissionDenied);
         }
         let Some(cfg) = current_config() else {
@@ -1960,7 +1981,7 @@ impl CommandSuggestionHandler for QuestPlayerSuggest {
     ) -> CommandSuggestions {
         let end = (request.cursor as usize).min(request.input.len());
         let start = (request.start as usize).min(end);
-        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
+        if !sender.is_console() && !sender.has_permission(PERM_REROLL.to_string()).await {
             return CommandSuggestions {
                 start: request.start,
                 length: end.saturating_sub(start) as u32,
@@ -2022,7 +2043,7 @@ impl Plugin for NxQuestsPlugin {
             .get_server()
             .get_all_permissions()
             .iter()
-            .any(|p| p.node == "nxcore:use")
+            .any(|p| p.node.starts_with("nxcore:"))
         {
             return Err(
                 "NXQuests requires NXCore (nxcore.wasm). Place nxcore.wasm in plugins/ and restart the server."
@@ -2047,18 +2068,22 @@ impl Plugin for NxQuestsPlugin {
             }
         }
 
-        context.register_permission(&Permission {
-            node: PERM_USE.to_string(),
-            description: "Open and claim NXQuests missions".to_string(),
-            default: PermissionDefault::Allow,
-            children: Vec::new(),
-        })?;
-        context.register_permission(&Permission {
-            node: PERM_ADMIN.to_string(),
-            description: "Reload NXQuests config and reroll player quests".to_string(),
-            default: PermissionDefault::Op(PermissionLevel::Two),
-            children: Vec::new(),
-        })?;
+        for (node, description, default) in [
+            (PERM_ROOT, "Access /nxquests root command", PermissionDefault::Allow),
+            (PERM_MENU, "Use /quest, /quest daily, and /quest weekly", PermissionDefault::Allow),
+            (PERM_CLAIM, "Use /quest claim", PermissionDefault::Allow),
+            (PERM_INFO, "Use /quest info", PermissionDefault::Allow),
+            (PERM_HELP, "Use /quest help and /quest version", PermissionDefault::Allow),
+            (PERM_REROLL, "Use /quest reroll <player>", PermissionDefault::Op(PermissionLevel::Two)),
+            (PERM_RELOAD, "Use /quest reload", PermissionDefault::Op(PermissionLevel::Two)),
+        ] {
+            context.register_permission(&Permission {
+                node: node.to_string(),
+                description: description.to_string(),
+                default,
+                children: Vec::new(),
+            })?;
+        }
 
         let names = vec![
             "nxquests".to_string(),
@@ -2087,7 +2112,7 @@ impl Plugin for NxQuestsPlugin {
             .execute(QuestOpenCmd {
                 period: Period::Daily,
             });
-        context.register_command(cmd, PERM_USE.to_string()).await;
+        context.register_command(cmd, PERM_ROOT.to_string()).await;
 
         context.register_event_handler::<PlayerJoinEvent, _>(JoinHandler, EventPriority::Normal, false);
         context.register_event_handler::<PlayerLeaveEvent, _>(LeaveHandler, EventPriority::Normal, false);

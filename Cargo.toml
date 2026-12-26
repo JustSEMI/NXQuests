@@ -1,6 +1,6 @@
 [package]
 name = "nxquests"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 authors = ["JustSEMI"]
 description = "Daily and Weekly quest board plugin (requires NXCore) for Pumpkin with Chest GUI, per-quest overrides, anti-exploit guards, EN/ID support, and optional NXSkills reward bridge."

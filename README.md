@@ -5,7 +5,7 @@ English | [Bahasa Indonesia](README.id.md)
 Daily and weekly survival quest board for Pumpkin `0.3.0+`, by **JustSEMI**. Requires **`NXCore`**; optionally rewards **`NXSkills`** XP and points.
 
 - License: MIT | Target: `wasm32-wasip3`
-- Permissions: `nxquests:use` (allow), `nxquests:admin` (OP level 2)
+- Permissions: `nxquests:command` (allow), `nxquests:command.menu` (allow), `nxquests:command.claim` (allow), `nxquests:command.info` (allow), `nxquests:command.help` (allow), `nxquests:command.reroll` (OP level 2), `nxquests:command.reload` (OP level 2)
 - Features: 5 daily quests (00:00 UTC reset, 12 templates), 5 weekly quests (Monday 00:00 UTC reset, 10 templates), `9x6` Chest GUI with Claim All, and placed-block / crop-age / food-consume anti-exploit checks.
 
 ## Commands
